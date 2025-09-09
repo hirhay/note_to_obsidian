@@ -172,25 +172,30 @@ def fetch_rss_entries(rss_url: str) -> list[str]:
 
 def crawl_article_urls_from_home(user: str, max_pages: int = 20) -> list[str]:
     """クリエイタートップの「記事一覧」をページングしてURLを集める。
-    max_pages: セーフティのための最大ページ数
+    - /<user>/n/n<hex> のリンクを、クエリやフラグメントが付いていても拾う
+    - 取得URLは /<user>/n/n<hex> の正規形に正規化
     """
     urls: list[str] = []
+    seen: set[str] = set()
     for page in range(1, max_pages + 1):
         url = f"{BASE}/{user}?page={page}"
         resp = request_get(url)
         soup = BeautifulSoup(resp.text, "html.parser")
-        # 記事カードを探す（クラスは将来変わる可能性があるため、n/ を含むhrefを許容）
+
+        prev_len = len(seen)
         for a in soup.select("a[href]"):
             href = a.get("href", "")
-            # note の記事URLは /<user>/n/n<hex> 形式が主流。末尾の n<hex> を検出する。
-            if re.search(r"/n/n[0-9a-f]+$", href):
-                abs_url = href if href.startswith("http") else f"{BASE}{href}"
-                urls.append(abs_url)
-        # 次ページ有無の簡易判定：新規 URL がなければ打ち切り
-        before = len(urls)
-        urls = list(dict.fromkeys(urls))
-        after = len(urls)
-        if after == 0 or (page > 1 and after == before):
+            m = re.search(r"/n/n([0-9a-f]+)", href, re.I)
+            if not m:
+                continue
+            nid = m.group(1).lower()
+            canon = f"{BASE}/{user}/n/n{nid}"
+            if canon not in seen:
+                seen.add(canon)
+                urls.append(canon)
+
+        # 次ページ有無の簡易判定：新規が無ければ打ち切り
+        if len(seen) == prev_len:
             break
     return urls
 
