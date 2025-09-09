@@ -173,6 +173,7 @@ def fetch_rss_entries(rss_url: str) -> list[str]:
 def crawl_article_urls_from_home(user: str, max_pages: int = 20) -> list[str]:
     """クリエイタートップの「記事一覧」をページングしてURLを集める。
     - /<user>/n/n<hex> のリンクを、クエリやフラグメントが付いていても拾う
+    - inline script（window.__NUXT__ 等）内からも記事URLを抽出
     - 取得URLは /<user>/n/n<hex> の正規形に正規化
     """
     urls: list[str] = []
@@ -182,7 +183,7 @@ def crawl_article_urls_from_home(user: str, max_pages: int = 20) -> list[str]:
         resp = request_get(url)
         soup = BeautifulSoup(resp.text, "html.parser")
 
-        prev_len = len(seen)
+        # 1) 通常のリンクから抽出
         for a in soup.select("a[href]"):
             href = a.get("href", "")
             m = re.search(r"/n/n([0-9a-f]+)", href, re.I)
@@ -194,9 +195,25 @@ def crawl_article_urls_from_home(user: str, max_pages: int = 20) -> list[str]:
                 seen.add(canon)
                 urls.append(canon)
 
-        # 次ページ有無の簡易判定：新規が無ければ打ち切り
-        if len(seen) == prev_len:
-            break
+        # 2) inline script からも抽出（エスケープ解除して検索）
+        for sc in soup.find_all("script"):
+            if sc.get("src"):
+                continue
+            txt = sc.string or sc.get_text() or ""
+            if not txt:
+                continue
+            with contextlib.suppress(Exception):
+                txt = bytes(txt, "utf-8").decode("unicode_escape")
+            txt = txt.replace("\\/", "/")
+            txt = txt.replace("\\u002F", "/")
+            # /<user>/n/n<hex> または /n/n<hex> を拾う
+            for m in re.finditer(rf"/(?:{re.escape(user)}/)?n/n([0-9a-f]+)", txt, flags=re.I):
+                nid = m.group(1).lower()
+                canon = f"{BASE}/{user}/n/n{nid}"
+                if canon not in seen:
+                    seen.add(canon)
+                    urls.append(canon)
+
     return urls
 
 
