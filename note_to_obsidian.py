@@ -182,7 +182,8 @@ def crawl_article_urls_from_home(user: str, max_pages: int = 20) -> list[str]:
         # 記事カードを探す（クラスは将来変わる可能性があるため、n/ を含むhrefを許容）
         for a in soup.select("a[href]"):
             href = a.get("href", "")
-            if re.search(r"/n/[0-9a-f]+$", href):
+            # note の記事URLは /<user>/n/n<hex> 形式が主流。末尾の n<hex> を検出する。
+            if re.search(r"/n/n[0-9a-f]+$", href):
                 abs_url = href if href.startswith("http") else f"{BASE}{href}"
                 urls.append(abs_url)
         # 次ページ有無の簡易判定：新規 URL がなければ打ち切り
