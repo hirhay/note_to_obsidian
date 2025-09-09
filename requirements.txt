@@ -1,0 +1,9 @@
+beautifulsoup4
+feedparser
+markdownify
+python-dateutil
+python-slugify
+PyYAML
+requests
+tqdm
+

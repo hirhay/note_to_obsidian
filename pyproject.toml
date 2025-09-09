@@ -1,0 +1,29 @@
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # pyflakes
+    "I",   # isort (import sorting)
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "SIM", # flake8-simplify
+    "PL",  # pylint-inspired
+    "RUF", # ruff-specific rules
+]
+ignore = [
+  "RUF001",  # Allow fullwidth punctuation in strings
+  "RUF002",  # Allow fullwidth punctuation in docstrings
+  "RUF003",  # Allow fullwidth punctuation in comments
+  "PLC0415", # Allow local imports (intentional lazy imports)
+  "PLR0912", # Complexity: too many branches (accepted for now)
+  "PLR0915", # Complexity: too many statements
+  "PLR0913", # Too many arguments in function definition
+  "PLR2004", # Magic values in simple comparisons
+]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+force-sort-within-sections = true
