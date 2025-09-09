@@ -872,6 +872,7 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0, help="処理する記事数の上限（0で制限なし）")
     parser.add_argument("--state-dir", default=".note_sync", help="state.json を保存する相対ディレクトリ（Vault直下）")
     parser.add_argument("--force", action="store_true", help="既存記事も再取得して上書きする")
+    parser.add_argument("--debug", action="store_true", help="収集件数やURLの内訳を表示する")
     args = parser.parse_args()
 
     user = args.user.strip().lstrip("@")
@@ -895,17 +896,28 @@ def main() -> int:
     if rss_url:
         try:
             urls_rss = fetch_rss_entries(rss_url)
-        except Exception:
+        except Exception as e:
+            if args.debug:
+                print(f"[DEBUG] RSS fetch error: {e}")
             urls_rss = []
 
     try:
         urls_list = crawl_article_urls_from_home(user, max_pages=max_pages)
-    except Exception:
+    except Exception as e:
+        if args.debug:
+            print(f"[DEBUG] List crawl error: {e}")
         urls_list = []
 
     # RSS（新着順）を優先、その後に一覧のURLを追加しつつ重複除去
     merged: list[str] = list(dict.fromkeys(urls_rss + urls_list))
     urls: list[str] = merged[:limit] if (limit and limit > 0) else merged
+
+    if args.debug:
+        print(f"[DEBUG] rss_url: {rss_url}")
+        print(f"[DEBUG] RSS count: {len(urls_rss)}  List count: {len(urls_list)}  Merged: {len(urls)}")
+        sample = urls[:10]
+        for i,u in enumerate(sample,1):
+            print(f"[DEBUG] URL[{i}]: {u}")
 
     if not urls:
         print("記事URLが見つかりませんでした。ユーザーIDをご確認ください。", file=sys.stderr)
