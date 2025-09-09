@@ -887,20 +887,25 @@ def main() -> int:
     state_path = state_root / "state.json"
     state = load_state(state_path)
 
-    # 記事URLリスト
-    urls: list[str] = []
+    # 記事URLリスト（RSS + 一覧の両取り → 重複除去）
+    urls_rss: list[str] = []
+    urls_list: list[str] = []
+
     rss_url = discover_rss_url(user)
     if rss_url:
         try:
-            urls = fetch_rss_entries(rss_url)
+            urls_rss = fetch_rss_entries(rss_url)
         except Exception:
-            urls = []
+            urls_rss = []
 
-    if not urls:
-        urls = crawl_article_urls_from_home(user, max_pages=max_pages)
+    try:
+        urls_list = crawl_article_urls_from_home(user, max_pages=max_pages)
+    except Exception:
+        urls_list = []
 
-    if limit and limit > 0:
-        urls = urls[:limit]
+    # RSS（新着順）を優先、その後に一覧のURLを追加しつつ重複除去
+    merged: list[str] = list(dict.fromkeys(urls_rss + urls_list))
+    urls: list[str] = merged[:limit] if (limit and limit > 0) else merged
 
     if not urls:
         print("記事URLが見つかりませんでした。ユーザーIDをご確認ください。", file=sys.stderr)
