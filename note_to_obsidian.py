@@ -127,7 +127,7 @@ def ensure_dir(path: Path) -> None:
 
 
 def load_cleanup_rules(path: Path | None) -> dict | None:
-    """YAML/TOML の外部ルールを読み込む。存在しなければ None。
+    """YAML の外部ルールを読み込む。存在しなければ None。
 
     例 (YAML):
         banned_tail:
@@ -156,15 +156,9 @@ def load_cleanup_rules(path: Path | None) -> dict | None:
                 data = yaml.safe_load(f)
                 if isinstance(data, dict):
                     result = data
-        elif suffix == ".toml":
-            try:
-                import tomllib  # py311+
-            except Exception:
-                return result
-            with open(p, "rb") as f:
-                data = tomllib.load(f)
-                if isinstance(data, dict):
-                    result = data
+        else:
+            # YAML以外は読み込まない
+            return result
     except Exception:
         return result
     return result
@@ -1038,7 +1032,7 @@ def main() -> int:
     parser.add_argument(
         "--config",
         default="local_rules.yaml",
-        help="不要行・末尾除去の外部ルール（YAML/TOML）。存在しない場合は既定を使用",
+        help="不要行・末尾除去の外部ルール（YAML）。存在しない場合は既定を使用",
     )
     parser.add_argument("--force", action="store_true", help="既存記事も再取得して上書きする")
     parser.add_argument("--debug", action="store_true", help="収集件数やURLの内訳を表示する")

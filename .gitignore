@@ -6,4 +6,3 @@ __pycache__/
 mypy_cache/
 pyproject.toml
 local_rules.yaml
-local_rules.toml
