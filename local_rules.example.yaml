@@ -1,7 +1,6 @@
 banned_tail:
   - ダウンロード
   - copy
-  - プロフィール文の例
 
 banned_tail_regex:
   - '^\s*[-*]\s*</[^>]+>\s*$'
