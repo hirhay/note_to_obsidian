@@ -217,14 +217,76 @@ def crawl_article_urls_from_home(user: str, max_pages: int = 20) -> list[str]:
     return urls
 
 
+def fetch_article_urls_via_api(user: str, max_pages: int = 0, interval: float = 0.7) -> list[str]:
+    """note公式の公開APIを使って記事URLを列挙する。
+
+    API: https://note.com/api/v2/creators/<user>/contents?kind=note&page=<n>
+
+    - hasNext/nextPage を見てページングする
+    - key = "n<hex>" なので /<user>/n/<key> を正規形とする
+    - `max_pages` が 0 の場合は無制限
+    """
+    urls: list[str] = []
+    seen: set[str] = set()
+
+    page = 1
+    while True:
+        api = f"{BASE}/api/v2/creators/{user}/contents?kind=note&page={page}"
+        try:
+            r = request_get(api, interval=interval)
+        except Exception:
+            break
+        data = None
+        with contextlib.suppress(Exception):
+            data = r.json()
+        if not isinstance(data, dict):
+            break
+        d = data.get("data") or {}
+        contents = d.get("contents") or d.get("notes") or []
+
+        # 収集
+        for c in contents:
+            key = (c.get("key") or "").strip()
+            if not key:
+                note = c.get("note") or {}
+                key = (note.get("key") or "").strip()
+            if not key:
+                # noteUrl から抽出（保険）
+                note_url = (c.get("note", {}).get("noteUrl") or c.get("noteUrl") or "").strip()
+                m = re.search(r"/n/(n[0-9a-f]+)", note_url, re.I)
+                if m:
+                    key = m.group(1)
+            if not key:
+                continue
+            canon = f"{BASE}/{user}/n/{key}"
+            if canon not in seen:
+                seen.add(canon)
+                urls.append(canon)
+
+        # ページングの判定を堅牢化：hasNext/nextPage が無くても contents が空になったら終了
+        if max_pages and page >= max_pages:
+            break
+        has_next = bool(d.get("hasNext") if isinstance(d.get("hasNext"), bool | int) else False)
+        next_page = d.get("nextPage")
+        if not contents:
+            break
+        if has_next and isinstance(next_page, int) and next_page > page:
+            page = next_page
+        else:
+            page += 1
+
+    return urls
+
+
 # -------------------------------
 # 記事パース
 # -------------------------------
 
 
 def extract_note_id(url: str) -> str:
-    """URL末尾の`/n/<hex>`から記事IDを抽出し、無ければURLのSHA1先頭12桁を返す。"""
-    m = re.search(r"/n/([0-9a-f]+)$", url)
+    """URL末尾の`/.../n/n<hex>`から記事IDを抽出し、無ければURLのSHA1先頭12桁を返す。"""
+    # 例: https://note.com/<user>/n/n0123456789ab → 0123456789ab
+    m = re.search(r"/n/n([0-9a-f]+)$", url)
     if not m:
         # /n/<id> でなければハッシュで代替
         return hashlib.sha1(url.encode()).hexdigest()[:12]
@@ -913,6 +975,7 @@ def main() -> int:
 
     # 記事URLリスト（RSS + 一覧の両取り → 重複除去）
     urls_rss: list[str] = []
+    urls_api: list[str] = []
     urls_list: list[str] = []
 
     rss_url = discover_rss_url(user)
@@ -924,6 +987,15 @@ def main() -> int:
                 print(f"[DEBUG] RSS fetch error: {e}")
             urls_rss = []
 
+    # APIでの全件取得を優先
+    try:
+        urls_api = fetch_article_urls_via_api(user, max_pages=(max_pages if max_pages > 0 else 0), interval=interval)
+    except Exception as e:
+        if args.debug:
+            print(f"[DEBUG] API crawl error: {e}")
+        urls_api = []
+
+    # HTML一覧のフォールバック（保険）
     try:
         urls_list = crawl_article_urls_from_home(user, max_pages=max_pages)
     except Exception as e:
@@ -932,12 +1004,15 @@ def main() -> int:
         urls_list = []
 
     # RSS（新着順）を優先、その後に一覧のURLを追加しつつ重複除去
-    merged: list[str] = list(dict.fromkeys(urls_rss + urls_list))
+    merged: list[str] = list(dict.fromkeys(urls_rss + urls_api + urls_list))
     urls: list[str] = merged[:limit] if (limit and limit > 0) else merged
 
     if args.debug:
         print(f"[DEBUG] rss_url: {rss_url}")
-        print(f"[DEBUG] RSS count: {len(urls_rss)}  List count: {len(urls_list)}  Merged: {len(urls)}")
+        print(
+            f"[DEBUG] Counts - RSS: {len(urls_rss)}, API: {len(urls_api)}, "
+            f"List: {len(urls_list)}, Merged: {len(urls)}"
+        )
         sample = urls[:10]
         for i,u in enumerate(sample,1):
             print(f"[DEBUG] URL[{i}]: {u}")
