@@ -126,6 +126,45 @@ def ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
+def load_cleanup_rules(path: Path | None) -> dict | None:
+    """YAML/TOML の外部ルールを読み込む。存在しなければ None。
+
+    例 (YAML):
+        banned_tail:
+          - ダウンロード
+          - copy
+        banned_tail_regex:
+          - "^\\s*</[^>]+>\\s*$"
+        remove_lines_contains:
+          - "Powered by RSS"
+    """
+    result: dict | None = None
+    if not path:
+        return result
+    p = path.expanduser()
+    if not p.exists():
+        return result
+    try:
+        suffix = p.suffix.lower()
+        if suffix in {".yaml", ".yml"}:
+            with open(p, encoding="utf-8") as f:
+                data = yaml.safe_load(f)
+                if isinstance(data, dict):
+                    result = data
+        elif suffix == ".toml":
+            try:
+                import tomllib  # py311+
+            except Exception:
+                return result
+            with open(p, "rb") as f:
+                data = tomllib.load(f)
+                if isinstance(data, dict):
+                    result = data
+    except Exception:
+        return result
+    return result
+
+
 # -------------------------------
 # RSS / 一覧 収集
 # -------------------------------
@@ -656,7 +695,13 @@ def build_filename(a: Article, date_format: str = "%Y-%m-%d", max_title_len: int
     return f"{dt_label}_{name}.md"
 
 
-def html_to_markdown(html: str) -> str:
+def html_to_markdown(
+    html: str,
+    *,
+    user: str | None = None,
+    author: str | None = None,
+    cleanup_rules: dict | None = None,
+) -> str:
     """HTMLを前処理→markdownify→後処理して、最終的なMarkdownを返す。"""
     cleaned_html = clean_html_before_markdown(html)
     md_text = to_markdown(
@@ -685,7 +730,7 @@ def html_to_markdown(html: str) -> str:
             "h6",
         ],
     )
-    return postprocess_markdown(md_text)
+    return postprocess_markdown(md_text, user=user, author=author, cleanup_rules=cleanup_rules)
 
 
 def compute_content_hash(html: str) -> str:
@@ -733,7 +778,13 @@ def compute_content_hash(html: str) -> str:
     return hashlib.sha1(canon.encode("utf-8")).hexdigest()
 
 
-def postprocess_markdown(md_text: str) -> str:
+def postprocess_markdown(
+    md_text: str,
+    *,
+    user: str | None = None,
+    author: str | None = None,
+    cleanup_rules: dict | None = None,
+) -> str:
     """
     - 著者/日付や data:image の残骸を除去
     - 末尾フッターの不要行（ダウンロード / copy / プロフィール文）を **末尾側だけ** 削除
@@ -749,7 +800,15 @@ def postprocess_markdown(md_text: str) -> str:
     for line in md_text.splitlines():
         if "data:image" in line:
             continue
-        if "/note_ID" in line and "Example Author" in line:
+        # 動的な著者＋ユーザーに基づくプロフィール行の除去
+        if user and author and (f"/{user}" in line) and (author in line):
+            continue
+        # 追加の任意除外（部分一致）
+        if (
+            cleanup_rules
+            and isinstance(cleanup_rules.get("remove_lines_contains"), list)
+            and any(isinstance(s, str) and s and (s in line) for s in cleanup_rules["remove_lines_contains"])
+        ):
             continue
         if re.search(r"\d{4}年\d{1,2}月\d{1,2}日", line):
             continue
@@ -764,16 +823,32 @@ def postprocess_markdown(md_text: str) -> str:
         out.append(line)
 
     # ② 末尾フッター除去（本文中は温存）
-    banned_tail = {
+    default_banned_tail = [
         "ダウンロード",
         "copy",
         "プロフィール文の例",
-    }
-    banned_tail_re = [
+    ]
+    default_banned_tail_re = [
         re.compile(r"^\s*[-*]\s*</[^>]+>\s*$"),  # 箇条書きで閉じタグ風の行: * </...>
         re.compile(r"^\s*</[^>]+>\s*$"),  # 単独の閉じタグ風の行: </...>
         re.compile(r"/rss>\s*$", re.I),  # 末尾が /rss>
     ]
+
+    # 外部設定の適用（存在しなければ既定値）
+    banned_tail: list[str] = default_banned_tail
+    banned_tail_re: list[re.Pattern[str]] = default_banned_tail_re
+    if cleanup_rules:
+        if isinstance(cleanup_rules.get("banned_tail"), list):
+            banned_tail = [str(x) for x in cleanup_rules["banned_tail"] if isinstance(x, str | int | float)]
+        if isinstance(cleanup_rules.get("banned_tail_regex"), list):
+            pats: list[re.Pattern[str]] = []
+            for p in cleanup_rules["banned_tail_regex"]:
+                if not isinstance(p, str) or not p:
+                    continue
+                with contextlib.suppress(Exception):
+                    pats.append(re.compile(p))
+            if pats:
+                banned_tail_re = pats
 
     def _is_banned_tail(s: str) -> bool:
         t = (s or "").strip()
@@ -886,6 +961,7 @@ def process_article(
     category_dir: str,
     state: dict[str, dict[str, str]],
     interval: float,
+    cleanup_rules: dict | None = None,
 ) -> Path | None:
     """記事1本を処理してMarkdownを出力し、`state`を更新して保存先Pathを返す。"""
     category_root = vault_root / category_dir
@@ -907,7 +983,7 @@ def process_article(
             cover_rel = str(p)
 
     # Markdown化
-    md_body = html_to_markdown(rewritten_html)
+    md_body = html_to_markdown(rewritten_html, user=user, author=a.author, cleanup_rules=cleanup_rules)
 
     # 目次生成（H2/H3を対象）
     toc = build_toc_from_markdown(md_body, min_level=2, max_level=3)
@@ -956,6 +1032,11 @@ def main() -> int:
     parser.add_argument("--max-pages", type=int, default=20, help="RSS未発見時の一覧クロール最大ページ数")
     parser.add_argument("--limit", type=int, default=0, help="処理する記事数の上限（0で制限なし）")
     parser.add_argument("--state-dir", default=".note_sync", help="state.json を保存する相対ディレクトリ（Vault直下）")
+    parser.add_argument(
+        "--config",
+        default="local_rules.yaml",
+        help="不要行・末尾除去の外部ルール（YAML/TOML）。存在しない場合は既定を使用",
+    )
     parser.add_argument("--force", action="store_true", help="既存記事も再取得して上書きする")
     parser.add_argument("--debug", action="store_true", help="収集件数やURLの内訳を表示する")
     args = parser.parse_args()
@@ -972,6 +1053,9 @@ def main() -> int:
     ensure_dir(state_root)
     state_path = state_root / "state.json"
     state = load_state(state_path)
+
+    # cleanup rules
+    cleanup_rules = load_cleanup_rules(Path(args.config))
 
     # 記事URLリスト（RSS + 一覧の両取り → 重複除去）
     urls_rss: list[str] = []
@@ -1010,11 +1094,10 @@ def main() -> int:
     if args.debug:
         print(f"[DEBUG] rss_url: {rss_url}")
         print(
-            f"[DEBUG] Counts - RSS: {len(urls_rss)}, API: {len(urls_api)}, "
-            f"List: {len(urls_list)}, Merged: {len(urls)}"
+            f"[DEBUG] Counts - RSS: {len(urls_rss)}, API: {len(urls_api)}, List: {len(urls_list)}, Merged: {len(urls)}"
         )
         sample = urls[:10]
-        for i,u in enumerate(sample,1):
+        for i, u in enumerate(sample, 1):
             print(f"[DEBUG] URL[{i}]: {u}")
 
     if not urls:
@@ -1054,6 +1137,7 @@ def main() -> int:
                 category_dir=category_dir,
                 state=state,
                 interval=interval,
+                cleanup_rules=cleanup_rules,
             )
             if out:
                 print(f"Saved: {out}")

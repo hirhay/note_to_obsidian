@@ -4,5 +4,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 mypy_cache/
-mnt/
-
+pyproject.toml
+local_rules.yaml
+local_rules.toml

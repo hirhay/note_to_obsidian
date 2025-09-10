@@ -45,6 +45,7 @@ python note_to_obsidian.py \
 - `--force`: 既存記事も再取得して上書き
 - `--debug`: 収集件数やURLの内訳を表示（RSS/API/一覧ごとの件数を表示）
 - `--max-pages`: API/一覧のページング上限（0 は無制限、既定: 20）
+- `--config`: 不要行・末尾除去の外部ルール（YAML/TOML）。存在しなければ既定ルールを使用（既定パス: `local_rules.yaml`）
 
 ヒント:
 
@@ -72,6 +73,7 @@ python note_to_obsidian.py \
 - YouTube は `![](https://www.youtube.com/watch?v=VIDEO_ID)` の形式で出力します。Obsidian 環境やプラグインによっては、この形式でプレビュー表示されます。
 - その他の iframe は裸URLの単独行になるよう調整しています。Rich Links / oEmbed 等の埋め込み系プラグインで検出されることがあります。
 - うまく埋め込まれない場合は、プラグインの設定（自動レンダリング / 埋め込み許可）や、プレーンな単独行URLであることをご確認ください。
+- Obsidian上でYoutubeの埋込動画が表示されないケースがあります。Markdown中には書かれていて、行頭で改行すると表示されます。
 
 ## 既知の制限
 
@@ -83,3 +85,23 @@ python note_to_obsidian.py \
 ## ライセンス
 
 このリポジトリにはサードパーティ依存が含まれます。各ライブラリのライセンスに従います。
+
+## 外部ルールファイル（不要行・末尾除去）
+
+`--config` で指定した YAML/TOML の内容で、不要行の除去や末尾フッターの削除ルールを上書きできます。デフォルトは `local_rules.yaml`（存在しなければ無視）。このファイルは個人設定を想定しており、`.gitignore` に含めることを推奨します。
+
+YAML の例:
+
+```
+banned_tail:
+  - ダウンロード
+  - copy
+banned_tail_regex:
+  - "^\s*</[^>]+>\s*$"
+  - "/rss>$"
+remove_lines_contains:
+  - "Powered by RSS"
+```
+
+動的ルール:
+- 著者名（記事から抽出）とユーザーID（`--user`）の両方を含む行は自動で除去されます（プロフィール署名などを想定）。
