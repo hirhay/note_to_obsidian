@@ -1,0 +1,12 @@
+banned_tail:
+  - ダウンロード
+  - copy
+  - プロフィール文の例
+
+banned_tail_regex:
+  - '^\s*[-*]\s*</[^>]+>\s*$'
+  - '^\s*</[^>]+>\s*$'
+  - '/rss>$'
+
+# 任意行除去（部分一致）: 含まれていたら除去する文字列
+remove_lines_contains: []

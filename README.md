@@ -88,7 +88,7 @@ python note_to_obsidian.py \
 
 ## 外部ルールファイル（不要行・末尾除去）
 
-`--config` で指定した YAML/TOML の内容で、不要行の除去や末尾フッターの削除ルールを上書きできます。デフォルトは `local_rules.yaml`（存在しなければ無視）。このファイルは個人設定を想定しており、`.gitignore` に含めることを推奨します。
+`--config` で指定した YAML/TOML の内容で、不要行の除去や末尾フッターの削除ルールを上書きできます。デフォルトは `local_rules.yaml` ですが、存在しない場合は同梱の `local_rules.example.yaml` を読み込みます（個人設定をそのまま書く場合は `local_rules.yaml` を作成してください）。`local_rules.yaml` は個人設定のため `.gitignore` 済みです。
 
 YAML の例:
 

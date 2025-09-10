@@ -143,7 +143,12 @@ def load_cleanup_rules(path: Path | None) -> dict | None:
         return result
     p = path.expanduser()
     if not p.exists():
-        return result
+        # try sample file: <name>.example<suffix>
+        sample = p.with_name(f"{p.stem}.example{p.suffix}")
+        if sample.exists():
+            p = sample
+        else:
+            return result
     try:
         suffix = p.suffix.lower()
         if suffix in {".yaml", ".yml"}:
@@ -823,11 +828,9 @@ def postprocess_markdown(
         out.append(line)
 
     # ② 末尾フッター除去（本文中は温存）
-    default_banned_tail = [
-        "ダウンロード",
-        "copy",
-        "プロフィール文の例",
-    ]
+    # デフォルトの末尾除去語は外部ファイル由来（例: local_rules.yaml / local_rules.example.yaml）とし、
+    # コード内では空にしておく（プロジェクト依存の文言を埋め込まない）。
+    default_banned_tail = []
     default_banned_tail_re = [
         re.compile(r"^\s*[-*]\s*</[^>]+>\s*$"),  # 箇条書きで閉じタグ風の行: * </...>
         re.compile(r"^\s*</[^>]+>\s*$"),  # 単独の閉じタグ風の行: </...>
