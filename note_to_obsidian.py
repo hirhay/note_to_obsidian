@@ -172,25 +172,109 @@ def fetch_rss_entries(rss_url: str) -> list[str]:
 
 def crawl_article_urls_from_home(user: str, max_pages: int = 20) -> list[str]:
     """クリエイタートップの「記事一覧」をページングしてURLを集める。
-    max_pages: セーフティのための最大ページ数
+    - /<user>/n/n<hex> のリンクを、クエリやフラグメントが付いていても拾う
+    - inline script（window.__NUXT__ 等）内からも記事URLを抽出
+    - 取得URLは /<user>/n/n<hex> の正規形に正規化
     """
     urls: list[str] = []
+    seen: set[str] = set()
     for page in range(1, max_pages + 1):
         url = f"{BASE}/{user}?page={page}"
         resp = request_get(url)
         soup = BeautifulSoup(resp.text, "html.parser")
-        # 記事カードを探す（クラスは将来変わる可能性があるため、n/ を含むhrefを許容）
+
+        # 1) 通常のリンクから抽出
         for a in soup.select("a[href]"):
             href = a.get("href", "")
-            if re.search(r"/n/[0-9a-f]+$", href):
-                abs_url = href if href.startswith("http") else f"{BASE}{href}"
-                urls.append(abs_url)
-        # 次ページ有無の簡易判定：新規 URL がなければ打ち切り
-        before = len(urls)
-        urls = list(dict.fromkeys(urls))
-        after = len(urls)
-        if after == 0 or (page > 1 and after == before):
+            m = re.search(r"/n/n([0-9a-f]+)", href, re.I)
+            if not m:
+                continue
+            nid = m.group(1).lower()
+            canon = f"{BASE}/{user}/n/n{nid}"
+            if canon not in seen:
+                seen.add(canon)
+                urls.append(canon)
+
+        # 2) inline script からも抽出（エスケープ解除して検索）
+        for sc in soup.find_all("script"):
+            if sc.get("src"):
+                continue
+            txt = sc.string or sc.get_text() or ""
+            if not txt:
+                continue
+            with contextlib.suppress(Exception):
+                txt = bytes(txt, "utf-8").decode("unicode_escape")
+            txt = txt.replace("\\/", "/")
+            txt = txt.replace("\\u002F", "/")
+            # /<user>/n/n<hex> または /n/n<hex> を拾う
+            for m in re.finditer(rf"/(?:{re.escape(user)}/)?n/n([0-9a-f]+)", txt, flags=re.I):
+                nid = m.group(1).lower()
+                canon = f"{BASE}/{user}/n/n{nid}"
+                if canon not in seen:
+                    seen.add(canon)
+                    urls.append(canon)
+
+    return urls
+
+
+def fetch_article_urls_via_api(user: str, max_pages: int = 0, interval: float = 0.7) -> list[str]:
+    """note公式の公開APIを使って記事URLを列挙する。
+
+    API: https://note.com/api/v2/creators/<user>/contents?kind=note&page=<n>
+
+    - hasNext/nextPage を見てページングする
+    - key = "n<hex>" なので /<user>/n/<key> を正規形とする
+    - `max_pages` が 0 の場合は無制限
+    """
+    urls: list[str] = []
+    seen: set[str] = set()
+
+    page = 1
+    while True:
+        api = f"{BASE}/api/v2/creators/{user}/contents?kind=note&page={page}"
+        try:
+            r = request_get(api, interval=interval)
+        except Exception:
             break
+        data = None
+        with contextlib.suppress(Exception):
+            data = r.json()
+        if not isinstance(data, dict):
+            break
+        d = data.get("data") or {}
+        contents = d.get("contents") or d.get("notes") or []
+
+        # 収集
+        for c in contents:
+            key = (c.get("key") or "").strip()
+            if not key:
+                note = c.get("note") or {}
+                key = (note.get("key") or "").strip()
+            if not key:
+                # noteUrl から抽出（保険）
+                note_url = (c.get("note", {}).get("noteUrl") or c.get("noteUrl") or "").strip()
+                m = re.search(r"/n/(n[0-9a-f]+)", note_url, re.I)
+                if m:
+                    key = m.group(1)
+            if not key:
+                continue
+            canon = f"{BASE}/{user}/n/{key}"
+            if canon not in seen:
+                seen.add(canon)
+                urls.append(canon)
+
+        # ページングの判定を堅牢化：hasNext/nextPage が無くても contents が空になったら終了
+        if max_pages and page >= max_pages:
+            break
+        has_next = bool(d.get("hasNext") if isinstance(d.get("hasNext"), bool | int) else False)
+        next_page = d.get("nextPage")
+        if not contents:
+            break
+        if has_next and isinstance(next_page, int) and next_page > page:
+            page = next_page
+        else:
+            page += 1
+
     return urls
 
 
@@ -200,8 +284,9 @@ def crawl_article_urls_from_home(user: str, max_pages: int = 20) -> list[str]:
 
 
 def extract_note_id(url: str) -> str:
-    """URL末尾の`/n/<hex>`から記事IDを抽出し、無ければURLのSHA1先頭12桁を返す。"""
-    m = re.search(r"/n/([0-9a-f]+)$", url)
+    """URL末尾の`/.../n/n<hex>`から記事IDを抽出し、無ければURLのSHA1先頭12桁を返す。"""
+    # 例: https://note.com/<user>/n/n0123456789ab → 0123456789ab
+    m = re.search(r"/n/n([0-9a-f]+)$", url)
     if not m:
         # /n/<id> でなければハッシュで代替
         return hashlib.sha1(url.encode()).hexdigest()[:12]
@@ -872,6 +957,7 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0, help="処理する記事数の上限（0で制限なし）")
     parser.add_argument("--state-dir", default=".note_sync", help="state.json を保存する相対ディレクトリ（Vault直下）")
     parser.add_argument("--force", action="store_true", help="既存記事も再取得して上書きする")
+    parser.add_argument("--debug", action="store_true", help="収集件数やURLの内訳を表示する")
     args = parser.parse_args()
 
     user = args.user.strip().lstrip("@")
@@ -887,20 +973,49 @@ def main() -> int:
     state_path = state_root / "state.json"
     state = load_state(state_path)
 
-    # 記事URLリスト
-    urls: list[str] = []
+    # 記事URLリスト（RSS + 一覧の両取り → 重複除去）
+    urls_rss: list[str] = []
+    urls_api: list[str] = []
+    urls_list: list[str] = []
+
     rss_url = discover_rss_url(user)
     if rss_url:
         try:
-            urls = fetch_rss_entries(rss_url)
-        except Exception:
-            urls = []
+            urls_rss = fetch_rss_entries(rss_url)
+        except Exception as e:
+            if args.debug:
+                print(f"[DEBUG] RSS fetch error: {e}")
+            urls_rss = []
 
-    if not urls:
-        urls = crawl_article_urls_from_home(user, max_pages=max_pages)
+    # APIでの全件取得を優先
+    try:
+        urls_api = fetch_article_urls_via_api(user, max_pages=(max_pages if max_pages > 0 else 0), interval=interval)
+    except Exception as e:
+        if args.debug:
+            print(f"[DEBUG] API crawl error: {e}")
+        urls_api = []
 
-    if limit and limit > 0:
-        urls = urls[:limit]
+    # HTML一覧のフォールバック（保険）
+    try:
+        urls_list = crawl_article_urls_from_home(user, max_pages=max_pages)
+    except Exception as e:
+        if args.debug:
+            print(f"[DEBUG] List crawl error: {e}")
+        urls_list = []
+
+    # RSS（新着順）を優先、その後に一覧のURLを追加しつつ重複除去
+    merged: list[str] = list(dict.fromkeys(urls_rss + urls_api + urls_list))
+    urls: list[str] = merged[:limit] if (limit and limit > 0) else merged
+
+    if args.debug:
+        print(f"[DEBUG] rss_url: {rss_url}")
+        print(
+            f"[DEBUG] Counts - RSS: {len(urls_rss)}, API: {len(urls_api)}, "
+            f"List: {len(urls_list)}, Merged: {len(urls)}"
+        )
+        sample = urls[:10]
+        for i,u in enumerate(sample,1):
+            print(f"[DEBUG] URL[{i}]: {u}")
 
     if not urls:
         print("記事URLが見つかりませんでした。ユーザーIDをご確認ください。", file=sys.stderr)

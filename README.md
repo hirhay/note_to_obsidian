@@ -4,7 +4,9 @@ note.com のクリエイターページから記事を取得し、Obsidian Vault
 
 ## 特徴
 
-- RSS が見つかれば RSS からURL収集、無い場合はクリエイターページをクロール
+- RSS が見つかれば RSS からURL収集
+- さらに公式API（`/api/v2/creators/<user>/contents?kind=note&page=n`）から全件ページング取得（優先）
+- HTMLの一覧ページもフォールバックとしてクロール
 - 本文HTMLから主要要素を抽出し、前処理→Markdown化→後処理
 - 画像/添付（PDF等）を `_assets/<note_id>/` に保存し、本文の参照を書き換え
 - YouTube 埋め込みへの対応（例: `![](https://www.youtube.com/watch?v=...)` に変換）
@@ -37,10 +39,18 @@ python note_to_obsidian.py \
 - `--vault`: 出力先の Obsidian Vault のルート
 - `--category-dir`: Vault 内の保存先フォルダ名（既定: `NotesFromNote`）
 - `--interval`: リクエスト間隔秒（既定: 0.7）
-- `--max-pages`: RSS 未発見時に一覧クロールする最大ページ数（既定: 20）
+- `--max-pages`: API/一覧のページング上限（0 は無制限、既定: 20）
 - `--limit`: 取得記事数の上限（0 は制限なし）
 - `--state-dir`: `state.json` を保存する Vault 直下の相対ディレクトリ（既定: `.note_sync`）
 - `--force`: 既存記事も再取得して上書き
+- `--debug`: 収集件数やURLの内訳を表示（RSS/API/一覧ごとの件数を表示）
+- `--max-pages`: API/一覧のページング上限（0 は無制限、既定: 20）
+
+ヒント:
+
+- 初回実行時は `--force` の指定を推奨（既存の state とハッシュ不整合がある場合に確実に再取得できます）。
+- 古い記事まで全件取りたい場合は `--max-pages 0`（無制限）を推奨。
+- 進捗や収集内訳を見たい場合は `--debug` を付けてください。
 
 ## 出力例
 
@@ -73,4 +83,3 @@ python note_to_obsidian.py \
 ## ライセンス
 
 このリポジトリにはサードパーティ依存が含まれます。各ライブラリのライセンスに従います。
-
