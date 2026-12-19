@@ -1,8 +1,14 @@
 venv/
+.venv/
 __pycache__/
 .ruff_cache/
 *.pyc
 .pytest_cache/
 mypy_cache/
-pyproject.toml
+.mypy_cache/
 local_rules.yaml
+
+# Local Obsidian data
+.obsidian/
+.note_sync/
+NotesFromNote/

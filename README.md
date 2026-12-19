@@ -23,6 +23,8 @@ pip install -r requirements.txt
 
 （開発時チェック用に Ruff を使う場合は `pip install ruff` を追加してください）
 
+`python -m unittest -v` で、ネットワークや実際の Vault を使わずに動作を確認できます。
+
 ## 使い方（例）
 
 ```
@@ -33,10 +35,15 @@ python note_to_obsidian.py \
   --interval 0.7
 ```
 
-主なオプション:
+WSL から Windows 側の Vault を使う場合は、`--vault` に `"/mnt/c/Users/your-name/Documents/My Vault"` のように指定します。空白を含むパスは引用符で囲んでください。
+
+クラウドストレージ上の同期履歴 `.note_sync/state.json` が読み込めない場合は、上書きを防ぐために処理を中止します。
+その場合は履歴ファイルをオフラインでも利用できる状態にしてください。
+
+### 主なオプション
 
 - `--user`: note のユーザーID（`@` なし）
-- `--vault`: 出力先の Obsidian Vault のルート
+- `--vault`: 出力先の Obsidian Vault のルート（必須）
 - `--category-dir`: Vault 内の保存先フォルダ名（既定: `NotesFromNote`）
 - `--interval`: リクエスト間隔秒（既定: 0.7）
 - `--max-pages`: API/一覧のページング上限（0 は無制限、既定: 20）
@@ -44,16 +51,17 @@ python note_to_obsidian.py \
 - `--state-dir`: `state.json` を保存する Vault 直下の相対ディレクトリ（既定: `.note_sync`）
 - `--force`: 既存記事も再取得して上書き
 - `--debug`: 収集件数やURLの内訳を表示（RSS/API/一覧ごとの件数を表示）
-- `--max-pages`: API/一覧のページング上限（0 は無制限、既定: 20）
-- `--config`: 不要行・末尾除去の外部ルール（YAML）。存在しなければ既定ルールを使用（既定パス: `local_rules.yaml`）
+- `--config`: 不要行・末尾除去の設定ファイル（既定は実行ディレクトリの `local_rules.yaml`）
 
 ヒント:
 
-- 初回実行時は `--force` の指定を推奨（既存の state とハッシュ不整合がある場合に確実に再取得できます）。
+- 通常の同期では `--force` は不要です。既存の記事をすべて再取得する場合に指定してください。
 - 古い記事まで全件取りたい場合は `--max-pages 0`（無制限）を推奨。
 - 進捗や収集内訳を見たい場合は `--debug` を付けてください。
 
 ## 出力例
+
+新規・更新記事では、フロントマターの `assets_dir` と `cover_image`、同期履歴の `saved_path` に Vault からの相対パスを記録します。本文の画像・添付リンクは記事ファイルからの相対パスです。既存の履歴に絶対パスが残っていても差分同期できます。
 
 ```
 <VAULT>/
@@ -97,7 +105,7 @@ banned_tail:
   - ダウンロード
   - copy
 banned_tail_regex:
-  - "^\s*</[^>]+>\s*$"
+  - '^\s*</[^>]+>\s*$'
   - "/rss>$"
 remove_lines_contains:
   - "Powered by RSS"

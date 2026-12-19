@@ -13,7 +13,7 @@ Obsidian Vault に Markdown（YAMLフロントマター付き）として保存�
 - リクエスト間隔のスロットリング、指数バックオフの簡易リトライ
 
 【インストール（例）】
-    pip install requests beautifulsoup4 markdownify python-slugify python-dateutil pyyaml tqdm
+    python -m pip install -r requirements.txt
 
 【使い方（例）】
     python note_to_obsidian.py \
@@ -49,8 +49,9 @@ import re
 import sys
 import time
 import unicodedata
+from urllib.parse import quote
 
-from bs4 import BeautifulSoup, Tag
+from bs4 import BeautifulSoup
 from dateutil import parser as dtparser
 from markdownify import markdownify as to_markdown
 import requests
@@ -134,7 +135,7 @@ def load_cleanup_rules(path: Path | None) -> dict | None:
           - ダウンロード
           - copy
         banned_tail_regex:
-          - "^\\s*</[^>]+>\\s*$"
+          - '^\\s*</[^>]+>\\s*$'
         remove_lines_contains:
           - "Powered by RSS"
     """
@@ -433,11 +434,15 @@ def download_asset(url: str, out_path: Path, interval: float) -> Path | None:
 def rewrite_and_download_assets(html: str, assets_dir: Path, interval: float) -> tuple[str, list[Path]]:
     """
     HTML内の画像/添付をローカル保存し、src/hrefを書き換える。
-    - 画像近傍のキャプション文字列を抽出して、画像ファイル名に含める
+    - 同じ figure の figcaptionを抽出して、画像ファイル名に含める
       例: img_001_ボタンの例.png  （禁則文字は中点に、長さは20文字程度でクリップ）
     - 抽出したキャプション行は本文から削除
     - data:image は削除
     """
+
+    def asset_link(path: Path) -> str:
+        # 年別フォルダから、隣の _assets を参照する。
+        return "../" + quote(path.relative_to(assets_dir.parent.parent).as_posix())
 
     def sanitize_snippet(s: str, max_len: int = 20) -> str:
         s = unicodedata.normalize("NFKC", s)
@@ -456,23 +461,10 @@ def rewrite_and_download_assets(html: str, assets_dir: Path, interval: float) ->
             img.decompose()
             continue
 
-        # キャプション探索：次の見出し/画像までの間の figcaption / p
-        caption = None
-        steps = 0
-        for el in img.next_elements:
-            if el is img:
-                continue
-            if isinstance(el, Tag) and el.name in ("img", "h1", "h2", "h3", "h4", "h5", "h6"):
-                break
-            if isinstance(el, Tag) and el.name in ("figcaption", "p"):
-                t = el.get_text(strip=True)
-                if t:
-                    caption = t
-                    el.decompose()  # 本文からは消す
-                    break
-            steps += 1
-            if steps > 30:
-                break
+        # 画像の後ろにある通常の本文段落は削除しない。
+        figure = img.find_parent("figure")
+        caption_tag = figure.find("figcaption") if figure else None
+        caption = caption_tag.get_text(strip=True) if caption_tag else None
 
         ext = os.path.splitext(src.split("?")[0])[1] or ".jpg"
         snippet = "_" + sanitize_snippet(caption) if caption else ""
@@ -483,7 +475,9 @@ def rewrite_and_download_assets(html: str, assets_dir: Path, interval: float) ->
         p = download_asset(src, out_path, interval)
         if p:
             saved_paths.append(p)
-            img["src"] = str(Path(".") / p.relative_to(assets_dir.parent.parent))
+            img["src"] = asset_link(p)
+            if caption_tag and caption:
+                caption_tag.decompose()
 
     # 添付（PDF等）
     file_idx = 1
@@ -498,7 +492,7 @@ def rewrite_and_download_assets(html: str, assets_dir: Path, interval: float) ->
         p = download_asset(href, out_path, interval)
         if p:
             saved_paths.append(p)
-            a["href"] = str(Path(".") / p.relative_to(assets_dir.parent.parent))
+            a["href"] = asset_link(p)
 
     return str(soup), saved_paths
 
@@ -603,6 +597,8 @@ def clean_html_before_markdown(html: str) -> str:
         if text:
             continue
         img = a.find("img")
+        if img and img.get("src", "").startswith("../_assets/"):
+            continue
         alt = (img.get("alt") if img else None) or a.get("title")
         label = (alt or href).strip()
         a.clear()
@@ -639,19 +635,19 @@ def build_toc_from_markdown(md_text: str, min_level: int = 2, max_level: int = 3
     return "\n".join(lines) + ("\n" if lines else "")
 
 
-def build_front_matter(a: Article, assets_dir: Path, fetched_at: datetime) -> str:
+def build_front_matter(a: Article, assets_dir: Path, fetched_at: datetime, *, user: str, cover: Path | None) -> str:
     """Article情報からYAMLフロントマター（文字列）を生成して返す。"""
     fm = {
         "title": a.title,
         "author": a.author,
-        "note_user": None,  # 実行時に埋める
+        "note_user": user,
         "note_id": a.note_id,
         "url": a.url,
         "published_at": a.published_at,
         "fetched_at": fetched_at.astimezone().isoformat(),
         "tags": a.tags,
-        "cover_image": str(assets_dir / "cover"),  # 実際の拡張子は後で補正
-        "assets_dir": str(assets_dir),
+        "cover_image": (assets_dir / cover.name).as_posix() if cover else None,
+        "assets_dir": assets_dir.as_posix(),
         "magazines": [],
         "license": None,
     }
@@ -928,14 +924,15 @@ def postprocess_markdown(
 
 
 def load_state(state_path: Path) -> dict[str, dict[str, str]]:
-    """`state.json`から状態を読み込んで返す（存在しない/壊れている場合は空辞書）。"""
-    if not state_path.exists():
-        return {}
+    """初回のみ空辞書を返し、読み込めない既存の履歴は上書きしない。"""
     try:
         with open(state_path, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
+            state = json.load(f)
+    except FileNotFoundError:
         return {}
+    if not isinstance(state, dict) or not all(isinstance(item, dict) for item in state.values()):
+        raise ValueError("同期履歴の形式が正しくありません")
+    return state
 
 
 def save_state(state_path: Path, state: dict[str, dict[str, str]]) -> None:
@@ -971,13 +968,11 @@ def process_article(
     rewritten_html, _saved = rewrite_and_download_assets(a.html, assets_dir, interval)
 
     # カバー画像の保存（あれば）
-    cover_rel = None
+    cover = None
     if a.cover_image_url:
         ext = os.path.splitext(a.cover_image_url.split("?")[0])[1] or ".jpg"
         cover_path = assets_dir / f"cover{ext}"
-        p = download_asset(a.cover_image_url, cover_path, interval)
-        if p:
-            cover_rel = str(p)
+        cover = download_asset(a.cover_image_url, cover_path, interval)
 
     # Markdown化
     md_body = html_to_markdown(rewritten_html, user=user, author=a.author, cleanup_rules=cleanup_rules)
@@ -989,12 +984,7 @@ def process_article(
 
     # Front Matter
     fetched_at = datetime.now().astimezone()
-    fm_yaml = build_front_matter(a, assets_dir, fetched_at)
-    # front matter中の cover_image の拡張子補正
-    if cover_rel:
-        fm_yaml = re.sub(r"(cover_image:\s*)\S+", rf"\1{cover_rel}", fm_yaml)
-    # note_userを埋める
-    fm_yaml = re.sub(r"note_user:\s*null", f'note_user: "{user}"', fm_yaml)
+    fm_yaml = build_front_matter(a, assets_dir.relative_to(vault_root), fetched_at, user=user, cover=cover)
 
     # 出力先
     target_dir = year_dir(vault_root, category_dir, a.published_at)
@@ -1011,7 +1001,7 @@ def process_article(
         "url": a.url,
         "title": a.title,
         "published_at": a.published_at or "",
-        "saved_path": str(out_path),
+        "saved_path": out_path.relative_to(vault_root).as_posix(),
         "fetched_at": fetched_at.isoformat(),
         "hash": compute_content_hash(a.html),
     }
@@ -1039,7 +1029,12 @@ def main() -> int:
     args = parser.parse_args()
 
     user = args.user.strip().lstrip("@")
+    if not args.vault.strip():
+        parser.error("--vault に保存先を指定してください。")
     vault_root = Path(args.vault).expanduser().resolve()
+    for option, directory in (("--category-dir", args.category_dir), ("--state-dir", args.state_dir)):
+        if Path(directory).is_absolute() or ".." in Path(directory).parts:
+            parser.error(f"{option} には Vault 内の相対パスを指定してください。")
     category_dir = args.category_dir
     interval = args.interval
     max_pages = args.max_pages
@@ -1047,11 +1042,13 @@ def main() -> int:
 
     # state.json
     state_root = vault_root / args.state_dir
-    ensure_dir(state_root)
     state_path = state_root / "state.json"
-    state = load_state(state_path)
+    try:
+        ensure_dir(state_root)
+        state = load_state(state_path)
+    except (OSError, ValueError) as exc:
+        parser.error(f"同期履歴を読み込めません。ファイルがローカルで利用可能か確認してください: {state_path} ({exc})")
 
-    # cleanup rules
     cleanup_rules = load_cleanup_rules(Path(args.config))
 
     # 記事URLリスト（RSS + 一覧の両取り → 重複除去）
